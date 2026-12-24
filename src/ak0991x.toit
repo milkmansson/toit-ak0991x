@@ -79,10 +79,10 @@ class Ak0991x:
 
   // LSB for the specific devices
   static UT-PER-LSBS_ ::= {
-    DEV-ID-AK09911: 0.15,
+    DEV-ID-AK09911: 0.6,
     DEV-ID-AK09912: 0.15,
     DEV-ID-AK09916: 0.15,
-    DEV-ID-AK09918: 0.6}
+    DEV-ID-AK09918: 0.15}
 
   // Which devices have a $REG-TEMPS_ register
   static HAS-TEMPS_ ::= {
@@ -98,7 +98,7 @@ class Ak0991x:
   logger_/log.Logger := ?
   hw-id_/int := 0
   man-id_/int := 0
-  operating-mode_/int := OPMODE-OFF
+  operating-mode_/int := OPMODE-INVALID
   declination_/float := 0.0
   fused-compass_/FusedCompass_ := ?
 
@@ -136,9 +136,13 @@ class Ak0991x:
     if operating-mode_ == mode:
       // mode change unnecessary.
       return
+    if mode != OPMODE-OFF and operating-mode_ != OPMODE-OFF:
+      // The device must be powered down between two modes for at least 100us.
+      write-register_ REG-CONTROL-2_ OPMODE-OFF
+      sleep --ms=1
     write-register_ REG-CONTROL-2_ mode
-    if operating-mode_ != mode: operating-mode_ = mode
     logger_.info "mode switched" --tags={"was":OPMODES_[operating-mode_], "now":OPMODES_[mode]}
+    operating-mode_ = mode
 
   /** Whether data is ready. */
   is-data-ready -> bool:
@@ -159,8 +163,18 @@ class Ak0991x:
   read-magnetic-field -> Point3f:
     if operating-mode_ == OPMODE-OFF:
       // Cope with one shot mode.  Set to single shot, then do measurement.
-      // Single shot returns mode to $OPMODE-OFF afterwards.
-      set-operating-mode OPMODE-SINGLE-MODE0
+      write-register_ REG-CONTROL-2_ OPMODE-SINGLE-MODE0
+      operating-mode_ = OPMODE-SINGLE-MODE0
+    if operating-mode_ == OPMODE-SINGLE-MODE0:
+      // A measurement takes less than 10ms.
+      try:
+        with-timeout --ms=100:
+          while not is-data-ready: sleep --ms=1
+      finally:
+        // Single shot returns the device to $OPMODE-OFF afterwards.
+        // If there was no data, for example because the device was reset, then
+        //   the next call must start a new measurement.
+        operating-mode_ = OPMODE-OFF
     bytes := reg_.read-bytes REG-RSV-2_ 10
     x := (io.LITTLE-ENDIAN.int16 bytes 2).to-float * UT-PER-LSBS_[hw-id_]
     y := (io.LITTLE-ENDIAN.int16 bytes 4).to-float * UT-PER-LSBS_[hw-id_]
@@ -216,7 +230,7 @@ class Ak0991x:
     if not HAS-TEMPS_.contains hw-id_:
       logger_.error "device does not have temperature register" --tags={"hw":DEV-IDS_[hw-id_]}
       return 0.0
-    raw := read-register_ REG-STATUS-1_
+    raw := read-register_ REG-TMPS_
     return 35.0 + ((120.0 - raw.to-float) / 1.6)
 
   /** Enables temperature reading (if available). */
