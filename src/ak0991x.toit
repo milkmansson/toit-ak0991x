@@ -167,10 +167,14 @@ class Ak0991x:
       operating-mode_ = OPMODE-SINGLE-MODE0
     if operating-mode_ == OPMODE-SINGLE-MODE0:
       // A measurement takes less than 10ms.
-      with-timeout --ms=100:
-        while not is-data-ready: sleep --ms=1
-      // Single shot returns the device to $OPMODE-OFF afterwards.
-      operating-mode_ = OPMODE-OFF
+      try:
+        with-timeout --ms=100:
+          while not is-data-ready: sleep --ms=1
+      finally:
+        // Single shot returns the device to $OPMODE-OFF afterwards.
+        // If there was no data, for example because the device was reset, then
+        //   the next call must start a new measurement.
+        operating-mode_ = OPMODE-OFF
     bytes := reg_.read-bytes REG-RSV-2_ 10
     x := (io.LITTLE-ENDIAN.int16 bytes 2).to-float * UT-PER-LSBS_[hw-id_]
     y := (io.LITTLE-ENDIAN.int16 bytes 4).to-float * UT-PER-LSBS_[hw-id_]

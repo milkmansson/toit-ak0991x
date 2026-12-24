@@ -19,6 +19,8 @@ class FakeSensor extends serial.Registers implements serial.Device:
   // How often the status is read until the measurement is ready.
   busy/int := 0
   measurements/int := 0
+  // Whether the chip is reset while it measures.
+  loses-measurement/bool := false
 
   constructor hardware-id/int:
     values[0x00] = 0x48
@@ -50,7 +52,7 @@ class FakeSensor extends serial.Registers implements serial.Device:
     values.replace address data
     if address == 0x31:
       mode-writes.add data[0]
-      if data[0] == 1: busy = 3
+      if data[0] == 1 and not loses-measurement: busy = 3
 
   // The functions of the $serial.Device.
   read size/int -> ByteArray: unreachable
@@ -61,6 +63,7 @@ class FakeSensor extends serial.Registers implements serial.Device:
 
 main:
   test-single
+  test-lost-measurement
   test-explicit-single
   test-continuous
   test-sensitivity
@@ -72,6 +75,15 @@ test-single:
   // Every call must return the values of a new measurement.
   3.repeat:
     expect-equals (0.15 * (it + 1)) sensor.read-magnetic-field.x
+
+test-lost-measurement:
+  chip := FakeSensor Ak0991x.DEV-ID-AK09916
+  sensor := Ak0991x chip
+  chip.loses-measurement = true
+  expect-throw DEADLINE-EXCEEDED-ERROR: sensor.read-magnetic-field
+  // The next call must start a new measurement.
+  chip.loses-measurement = false
+  expect-equals 0.15 sensor.read-magnetic-field.x
 
 test-explicit-single:
   chip := FakeSensor Ak0991x.DEV-ID-AK09916
